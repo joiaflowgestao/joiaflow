@@ -26,6 +26,8 @@ export interface Profile {
   can_edit_own_sales: boolean;
   phone: string | null;
   address: string | null;
+  whatsapp_intro?: string | null;  // texto de abertura da mensagem do WhatsApp
+  whatsapp_outro?: string | null;  // texto de encerramento
   created_at: string;
   updated_at: string;
 }

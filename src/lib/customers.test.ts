@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildWhatsappMessage, normalizeName, whatsappLink, whatsappNumber } from './customers';
+import { buildWhatsappMessage, fillTemplate, normalizeName, whatsappLink, whatsappNumber } from './customers';
 
 describe('clientes e WhatsApp', () => {
   it('normaliza nomes para comparar', () => {
@@ -28,5 +28,21 @@ describe('clientes e WhatsApp', () => {
   it('link do WhatsApp', () => {
     expect(whatsappLink('(24) 99999-0000', 'Oi')).toBe('https://wa.me/5524999990000?text=Oi');
     expect(whatsappLink(null, 'Oi')).toBe('https://wa.me/?text=Oi');
+  });
+});
+
+describe('mensagem personalizada', () => {
+  const base = { customer: 'Maria Lopes', seller: 'Ana', bought: 10000, paid: 0, owed: 10000, lines: [{ due_date: '2026-12-10', amount_cents: 10000, paid_cents: 0 }] };
+  it('usa o texto da vendedora antes e depois do parcelamento', () => {
+    const msg = buildWhatsappMessage({ ...base, intro: 'Oi, {nome}! Tudo bem?', outro: 'Beijos, {vendedora}' });
+    expect(msg.startsWith('Oi, Maria! Tudo bem?')).toBe(true);
+    expect(msg).toContain('1) 10/12/2026 — R$ 100,00');
+    expect(msg.endsWith('Beijos, Ana')).toBe(true);
+  });
+  it('texto vazio usa o padrão', () => {
+    expect(buildWhatsappMessage({ ...base, intro: '  ', outro: null })).toContain('Olá, Maria!');
+  });
+  it('placeholders sem diferenciar maiúsculas', () => {
+    expect(fillTemplate('{NOME} e {Vendedora}', 'João Souza', 'Ana')).toBe('João e Ana');
   });
 });

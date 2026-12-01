@@ -1,4 +1,4 @@
-import { ChevronRight, Link2, Phone, Plus, Search, Users } from 'lucide-react';
+import { ChevronRight, Phone, Plus, Search, UserPlus, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Alert } from '@/components/ui/Alert';
@@ -13,7 +13,7 @@ import { useProfiles } from '@/hooks/useData';
 import { cn } from '@/lib/cn';
 import { fetchCustomers, normalizeName } from '@/lib/customers';
 import { formatCents } from '@/lib/money';
-import { friendlyError } from '@/lib/supabase';
+import { friendlyError, supabase } from '@/lib/supabase';
 import type { CustomerWithBalance } from '@/types/database';
 import { CustomerForm } from './CustomerForm';
 import { LinkOldSales } from './LinkOldSales';
@@ -29,10 +29,15 @@ export function CustomersPage() {
   const [onlyOwing, setOnlyOwing] = useState(false);
   const [creating, setCreating] = useState(false);
   const [linking, setLinking] = useState(false);
+  const [unlinked, setUnlinked] = useState(0); // vendas antigas ainda sem cliente
 
   const load = useCallback(async () => {
     try { setList(await fetchCustomers(sellerId || undefined)); setError(null); }
     catch (e) { setError(friendlyError(e)); setList([]); }
+    let q = supabase.from('sales').select('id', { count: 'exact', head: true }).is('customer_id', null).is('deleted_at', null);
+    if (sellerId) q = q.eq('seller_id', sellerId);
+    const { count } = await q;
+    setUnlinked(count ?? 0);
   }, [sellerId]);
   useEffect(() => { load(); }, [load]);
 
@@ -49,7 +54,6 @@ export function CustomersPage() {
         subtitle={list ? `${list.length} cliente(s) · a receber ${formatCents(totalOwed)}` : 'Carregando…'}
         actions={
           <>
-            <Button variant="outline" onClick={() => setLinking(true)}><Link2 className="h-4 w-4" /> Ligar vendas antigas</Button>
             <Button variant="gold" onClick={() => setCreating(true)}><Plus className="h-4 w-4" /> Novo cliente</Button>
           </>
         }
@@ -67,6 +71,16 @@ export function CustomersPage() {
           <input type="checkbox" checked={onlyOwing} onChange={(e) => setOnlyOwing(e.target.checked)} className="h-4 w-4 accent-[#21165F]" /> Só quem deve
         </label>
       </div>
+
+      {unlinked > 0 && (
+        <div className="mb-5 flex flex-col gap-3 rounded-xl border border-gold-300 bg-gold-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-navy">
+            <strong>{unlinked} venda{unlinked > 1 ? 's' : ''} antiga{unlinked > 1 ? 's' : ''} sem cliente.</strong>{' '}
+            <span className="text-navy/65">Crie os cadastros de uma vez a partir delas (opcional).</span>
+          </p>
+          <Button size="sm" variant="gold" onClick={() => setLinking(true)}><UserPlus className="h-4 w-4" /> Criar clientes das vendas antigas</Button>
+        </div>
+      )}
 
       {error && <Alert kind="error" className="mb-4">{error}</Alert>}
 
@@ -110,7 +124,7 @@ export function CustomersPage() {
         <CustomerForm defaultSellerId={sellerId || undefined} onCancel={() => setCreating(false)}
           onDone={(c) => { setCreating(false); navigate(`/clientes/${c.id}`); }} />
       </Modal>
-      <Modal open={linking} onClose={() => setLinking(false)} title="Ligar vendas antigas aos clientes" size="lg">
+      <Modal open={linking} onClose={() => setLinking(false)} title="Criar clientes das vendas antigas" size="lg">
         {linking && <LinkOldSales customers={list ?? []} showSeller={isAdmin} onDone={load} />}
       </Modal>
     </>

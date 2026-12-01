@@ -151,8 +151,10 @@ export function CustomerDetailPage() {
   );
 
   const openLines = lines.filter((l) => l.status !== 'paid');
+  const sellerName = customer.seller_id === profile?.id ? profile?.full_name : customer.seller?.full_name ?? profile?.full_name;
   const message = buildWhatsappMessage({
-    customer: customer.name, seller: profile?.full_name, bought: customer.bought_cents, paid: customer.paid_cents, owed: customer.owed_cents, lines,
+    customer: customer.name, seller: sellerName, bought: customer.bought_cents, paid: customer.paid_cents, owed: customer.owed_cents, lines,
+    intro: profile?.whatsapp_intro, outro: profile?.whatsapp_outro,
   });
 
   async function removePayment() {
@@ -306,18 +308,7 @@ export function CustomerDetailPage() {
       </Modal>
       <Modal open={modal === 'whatsapp'} onClose={closeModal} title="Enviar no WhatsApp">
         {modal === 'whatsapp' && (
-          <div className="space-y-4">
-            {!whatsappNumber(customer.phone) && (
-              <Alert kind="info">Este cliente não tem telefone válido cadastrado. O WhatsApp vai abrir para você escolher o contato.</Alert>
-            )}
-            <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-xl border border-navy/10 bg-ivory px-4 py-3 font-sans text-sm text-navy">{message}</pre>
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button variant="ghost" onClick={async () => { await navigator.clipboard?.writeText(message); toast.success('Mensagem copiada.'); }}><Copy className="h-4 w-4" /> Copiar texto</Button>
-              <a href={whatsappLink(customer.phone, message)} target="_blank" rel="noopener noreferrer" onClick={closeModal}>
-                <Button className="w-full bg-emerald-600 hover:bg-emerald-700"><MessageCircle className="h-4 w-4" /> Abrir no WhatsApp</Button>
-              </a>
-            </div>
-          </div>
+          <WhatsappSender phone={customer.phone} initial={message} onSent={closeModal} />
         )}
       </Modal>
       <Modal open={modal === 'link'} onClose={closeModal} title={`Ligar vendas a ${customer.name}`} size="lg">
@@ -341,6 +332,30 @@ export function CustomerDetailPage() {
         message={<>Excluir o cadastro de <strong>{customer.name}</strong>? As vendas continuam no histórico, apenas deixam de estar ligadas a ele.</>}
         onConfirm={deleteCustomer} onCancel={() => setDeleting(false)} />
     </>
+  );
+}
+
+/** Mensagem pronta, editável antes de enviar. */
+function WhatsappSender({ phone, initial, onSent }: { phone: string | null; initial: string; onSent: () => void }) {
+  const toast = useToast();
+  const [text, setText] = useState(initial);
+  return (
+    <div className="space-y-4">
+      {!whatsappNumber(phone) && (
+        <Alert kind="info">Este cliente não tem telefone válido cadastrado. O WhatsApp vai abrir para você escolher o contato.</Alert>
+      )}
+      <div>
+        <label htmlFor="wa-msg" className="field-label">Mensagem (pode ajustar antes de enviar)</label>
+        <textarea id="wa-msg" rows={14} value={text} onChange={(e) => setText(e.target.value)} className="field-input resize-y font-sans text-sm" />
+        <p className="mt-1.5 text-xs text-navy/50">Para mudar o texto padrão de todas as mensagens, vá em <Link to="/configuracoes" className="underline">Configurações</Link>.</p>
+      </div>
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <Button variant="ghost" onClick={async () => { await navigator.clipboard?.writeText(text); toast.success('Mensagem copiada.'); }}><Copy className="h-4 w-4" /> Copiar texto</Button>
+        <a href={whatsappLink(phone, text)} target="_blank" rel="noopener noreferrer" onClick={onSent}>
+          <Button className="w-full bg-emerald-600 hover:bg-emerald-700"><MessageCircle className="h-4 w-4" /> Abrir no WhatsApp</Button>
+        </a>
+      </div>
+    </div>
   );
 }
 

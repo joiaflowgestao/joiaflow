@@ -48,16 +48,19 @@ export function whatsappNumber(phone: string | null | undefined): string | null 
 
 export interface PlanLine { due_date: string; amount_cents: number; paid_cents: number }
 
-/** Mensagem com o parcelamento detalhado para enviar à cliente. */
-export function buildWhatsappMessage(opts: {
-  customer: string; seller?: string; bought: number; paid: number; owed: number; lines: PlanLine[];
-}): string {
-  const first = opts.customer.split(' ')[0];
+export const DEFAULT_WHATSAPP_INTRO = 'Olá, {nome}! 💎\nSegue o resumo das suas compras:';
+export const DEFAULT_WHATSAPP_OUTRO = 'Qualquer dúvida, estou à disposição!\n{vendedora}';
+
+/** Troca {nome} e {vendedora} pelos valores reais. */
+export function fillTemplate(text: string, customer: string, seller?: string): string {
+  const first = customer.trim().split(/\s+/)[0] ?? '';
+  return text.replace(/\{nome\}/gi, first).replace(/\{vendedora\}/gi, seller ?? '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** Parte calculada pelo sistema: valores e parcelamento. */
+export function buildPlanBlock(opts: { bought: number; paid: number; owed: number; lines: PlanLine[] }): string {
   const open = opts.lines.filter((l) => l.amount_cents - l.paid_cents > 0);
   const parts = [
-    `Olá, ${first}! 💎`,
-    'Segue o resumo das suas compras:',
-    '',
     `Total das compras: ${formatCents(opts.bought)}`,
     `Já pago: ${formatCents(opts.paid)}`,
     `*Saldo: ${formatCents(opts.owed)}*`,
@@ -69,9 +72,20 @@ export function buildWhatsappMessage(opts: {
       parts.push(`${i + 1}) ${formatDateOnly(l.due_date)} — ${formatCents(rest)}${l.paid_cents > 0 ? ' (restante)' : ''}`);
     });
   }
-  parts.push('', 'Qualquer dúvida, estou à disposição!');
-  if (opts.seller) parts.push(opts.seller);
   return parts.join('\n');
+}
+
+/**
+ * Mensagem completa: texto de abertura da vendedora + parcelamento calculado
+ * + texto de encerramento. Textos vazios usam o padrão do sistema.
+ */
+export function buildWhatsappMessage(opts: {
+  customer: string; seller?: string; bought: number; paid: number; owed: number; lines: PlanLine[];
+  intro?: string | null; outro?: string | null;
+}): string {
+  const intro = fillTemplate(opts.intro?.trim() ? opts.intro : DEFAULT_WHATSAPP_INTRO, opts.customer, opts.seller);
+  const outro = fillTemplate(opts.outro?.trim() ? opts.outro : DEFAULT_WHATSAPP_OUTRO, opts.customer, opts.seller);
+  return [intro, buildPlanBlock(opts), outro].filter(Boolean).join('\n\n');
 }
 
 export function whatsappLink(phone: string | null | undefined, text: string): string {

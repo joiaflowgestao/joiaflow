@@ -62,6 +62,7 @@ No **SQL Editor**, execute **em ordem** os arquivos de `supabase/migrations/`:
 12. `20261114000012_payments.sql`
 13. `20261201000013_customers.sql`
 14. `20261201000014_unlink_sale.sql`
+15. `20261201000015_whatsapp_template.sql`
 
 (Ou, com o Supabase CLI: `npx supabase link --project-ref SEU_REF && npx supabase db push`.)
 
@@ -100,7 +101,7 @@ npm run dev                  # http://localhost:5173/joiaflow/
 | `npm run dev` | Servidor de desenvolvimento |
 | `npm run build` | Typecheck + build de produção |
 | `npm test` | Testes unitários (dinheiro, parcelas, fuso horário) |
-| `./supabase/tests/run.sh` | 113 testes de segurança/parcelas num PostgreSQL local descartável |
+| `./supabase/tests/run.sh` | 115 testes de segurança/parcelas num PostgreSQL local descartável |
 
 ## Segurança — resumo
 - Sem cadastro público; usuários só pela Edge Function `admin-users`.

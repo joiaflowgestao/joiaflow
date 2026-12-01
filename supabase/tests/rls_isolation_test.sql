@@ -470,6 +470,15 @@ insert into pg_temp.results select 'Desligar venda tira da conta do cliente sem 
   (select customer_id is null and total_cents=7000 from public.sales where id=(select id from pg_temp.jsale));
 reset role;
 
+-- 21) Mensagem do WhatsApp: cada um edita a própria
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1');
+update public.profiles set whatsapp_intro = 'Oi, {nome}!', whatsapp_outro = 'Beijos, {vendedora}' where id = auth.uid();
+insert into pg_temp.results select 'Vendedora salva o próprio texto do WhatsApp',
+  (select whatsapp_intro = 'Oi, {nome}!' from public.profiles where id = auth.uid());
+with u as (update public.profiles set whatsapp_intro = 'x' where id = '00000000-0000-0000-0000-0000000000a1' returning 1)
+insert into pg_temp.results select 'Vendedora não altera o texto de outra', (select count(*)=0 from u);
+reset role;
+
 insert into pg_temp.results select 'Auditoria registrou soft_delete', exists(select 1 from public.audit_logs where action='soft_delete');
 
 select (case when ok then 'PASS' else 'FAIL' end) || '  ' || name from pg_temp.results;

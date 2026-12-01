@@ -9,6 +9,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { validatePassword } from '@/lib/password';
 import { friendlyError, supabase } from '@/lib/supabase';
 import { ROLE_LABELS } from '@/types/database';
+import { WhatsappTemplateCard } from './WhatsappTemplateCard';
 
 export function SettingsPage() {
   const { profile, organization, refreshProfile } = useAuth();
@@ -82,6 +83,7 @@ export function SettingsPage() {
             </form>
           </CardBody>
         </Card>
+        <WhatsappTemplateCard />
       </div>
     </>
   );
