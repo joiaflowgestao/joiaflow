@@ -9,6 +9,8 @@ import { useToast } from '@/components/ui/Toast';
 import { cn } from '@/lib/cn';
 import { addDaysISO, formatDateOnly, todayISO } from '@/lib/datetime';
 import { formatCents, maskCentsInput } from '@/lib/money';
+import { Link } from 'react-router-dom';
+import { fetchCustomer } from '@/lib/customers';
 import { friendlyError, supabase } from '@/lib/supabase';
 import type { Installment, InstallmentWithSale, Payment } from '@/types/database';
 
@@ -36,8 +38,10 @@ export function StatusBadge({ status }: { status: DueStatus }) {
 const remainingOf = (i: Pick<Installment, 'amount_cents' | 'paid_cents'>) => Math.max(i.amount_cents - (i.paid_cents ?? 0), 0);
 
 /** Formulário de pagamento: valor LIVRE (não precisa ser o valor da parcela). */
-export function PaymentForm({ saleId, customer, suggestedCents, owedCents, onDone, onCancel }: {
-  saleId: string; customer: string; suggestedCents?: number; owedCents: number; onDone: () => void; onCancel: () => void;
+export function PaymentForm({ saleId, customerId, customer, suggestedCents, owedCents, onDone, onCancel }: {
+  /** Venda específica OU conta do cliente (abate das parcelas mais antigas de todas as vendas dele) */
+  saleId?: string; customerId?: string;
+  customer: string; suggestedCents?: number; owedCents: number; onDone: () => void; onCancel: () => void;
 }) {
   const toast = useToast();
   const [cents, setCents] = useState(suggestedCents ?? 0);
@@ -53,7 +57,9 @@ export function PaymentForm({ saleId, customer, suggestedCents, owedCents, onDon
     if (cents <= 0) return setError('Informe quanto a cliente pagou.');
     if (cents > owedCents) return setError(`O valor é maior do que a cliente deve (${formatCents(owedCents)}).`);
     setSaving(true);
-    const { error } = await supabase.rpc('register_payment', { p_sale_id: saleId, p_amount_cents: cents, p_paid_on: date, p_note: note.trim() || null });
+    const { error } = customerId
+      ? await supabase.rpc('register_customer_payment', { p_customer_id: customerId, p_amount_cents: cents, p_paid_on: date, p_note: note.trim() || null })
+      : await supabase.rpc('register_payment', { p_sale_id: saleId, p_amount_cents: cents, p_paid_on: date, p_note: note.trim() || null });
     setSaving(false);
     if (error) return setError(friendlyError(error));
     toast.success(`Pagamento de ${formatCents(cents)} registrado.`);
@@ -200,12 +206,12 @@ export function InstallmentList({ saleId, customer, total, hasDownPayment, onCha
 export function DueInstallmentsPanel({ orgId, sellerId, onCounts }: { orgId?: string; sellerId?: string; onCounts?: (c: { overdue: number; today: number }) => void }) {
   const [rows, setRows] = useState<InstallmentWithSale[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [paying, setPaying] = useState<{ row: InstallmentWithSale; owed: number } | null>(null);
+  const [paying, setPaying] = useState<{ row: InstallmentWithSale; owed: number; suggested: number } | null>(null);
   const today = todayISO();
 
   const load = useCallback(async () => {
     let q = supabase.from('installments')
-      .select('*, sale:sales!inner(id, customer_name, installments, seller_id, total_cents, deleted_at, seller:profiles!sales_seller_id_fkey(full_name))')
+      .select('*, sale:sales!inner(id, customer_name, customer_id, installments, seller_id, total_cents, deleted_at, seller:profiles!sales_seller_id_fkey(full_name))')
       .is('paid_at', null)
       .is('sale.deleted_at', null)
       .lte('due_date', addDaysISO(today, 7))
@@ -224,11 +230,15 @@ export function DueInstallmentsPanel({ orgId, sellerId, onCounts }: { orgId?: st
   }, [today, orgId, sellerId]);
   useEffect(() => { load(); }, [load]);
 
-  async function openPay(row: InstallmentWithSale) {
-    // saldo devedor real da venda (total − pagamentos)
+  async function openPay(row: InstallmentWithSale, suggested: number) {
+    // Cliente cadastrado: paga pela conta dele (abate das parcelas mais antigas de todas as vendas)
+    if (row.sale.customer_id) {
+      const c = await fetchCustomer(row.sale.customer_id);
+      return setPaying({ row, owed: c?.owed_cents ?? 0, suggested });
+    }
     const { data } = await supabase.from('payments').select('amount_cents').eq('sale_id', row.sale_id);
     const paid = (data ?? []).reduce((a, p) => a + (p as { amount_cents: number }).amount_cents, 0);
-    setPaying({ row, owed: Math.max((row.sale.total_cents ?? 0) - paid, 0) });
+    setPaying({ row, owed: Math.max((row.sale.total_cents ?? 0) - paid, 0), suggested });
   }
 
   if (error) return <p className="text-sm text-red-700">{error}</p>;
@@ -238,28 +248,41 @@ export function DueInstallmentsPanel({ orgId, sellerId, onCounts }: { orgId?: st
   const dueToday = rows.filter((r) => r.due_date === today);
   const upcoming = rows.filter((r) => r.due_date > today);
   const sum = (l: InstallmentWithSale[]) => l.reduce((a, r) => a + remainingOf(r), 0);
+  // Mesma cliente + mesmo vencimento = uma linha só (parcelamento unificado)
+  const grouped = (l: InstallmentWithSale[]) => {
+    const map = new Map<string, { first: InstallmentWithSale; rows: InstallmentWithSale[] }>();
+    for (const r of l) {
+      const key = `${r.sale.customer_id ?? `sale:${r.sale_id}`}|${r.due_date}`;
+      const g = map.get(key);
+      if (g) g.rows.push(r); else map.set(key, { first: r, rows: [r] });
+    }
+    return [...map.values()];
+  };
 
   const Group = ({ title, icon: Icon, items, tone }: { title: string; icon: typeof BellRing; items: InstallmentWithSale[]; tone: string }) =>
     items.length === 0 ? null : (
       <div>
         <div className={cn('mb-2 flex items-center gap-2 text-sm font-semibold', tone)}>
-          <Icon className="h-4 w-4" /> {title} · {items.length} · {formatCents(sum(items))}
+          <Icon className="h-4 w-4" /> {title} · {grouped(items).length} · {formatCents(sum(items))}
         </div>
         <ul className="divide-y divide-navy/[0.06] rounded-xl border border-navy/[0.08] bg-white">
-          {items.map((r) => {
-            const partial = (r.paid_cents ?? 0) > 0;
+          {grouped(items).map(({ first: r, rows: g }) => {
+            const rest = g.reduce((a, x) => a + remainingOf(x), 0);
+            const paidPart = g.reduce((a, x) => a + (x.paid_cents ?? 0), 0);
             return (
-              <li key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+              <li key={`${r.id}`} className="flex flex-wrap items-center gap-3 px-4 py-3">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-navy">{r.sale.customer_name}</p>
+                  <p className="truncate text-sm font-medium text-navy">
+                    {r.sale.customer_id ? <Link to={`/clientes/${r.sale.customer_id}`} className="hover:underline">{r.sale.customer_name}</Link> : r.sale.customer_name}
+                  </p>
                   <p className="text-xs text-navy/55">
-                    Parcela {r.number}/{r.sale.installments} · vence {formatDateOnly(r.due_date)}
-                    {partial && <span className="text-gold-600"> · já pagou {formatCents(r.paid_cents)}</span>}
+                    {g.length > 1 ? `Parcelamento da cliente (${g.length} compras)` : `Parcela ${r.number}/${r.sale.installments}`} · vence {formatDateOnly(r.due_date)}
+                    {paidPart > 0 && <span className="text-gold-600"> · já pagou {formatCents(paidPart)}</span>}
                     {r.sale.seller?.full_name && ` · ${r.sale.seller.full_name}`}
                   </p>
                 </div>
-                <span className="metric text-sm text-navy">{formatCents(remainingOf(r))}</span>
-                <Button size="sm" variant="gold" onClick={() => openPay(r)}><HandCoins className="h-3.5 w-3.5" /> Receber</Button>
+                <span className="metric text-sm text-navy">{formatCents(rest)}</span>
+                <Button size="sm" variant="gold" onClick={() => openPay(r, rest)}><HandCoins className="h-3.5 w-3.5" /> Receber</Button>
               </li>
             );
           })}
@@ -282,8 +305,9 @@ export function DueInstallmentsPanel({ orgId, sellerId, onCounts }: { orgId?: st
       )}
       <Modal open={!!paying} onClose={() => setPaying(null)} title="Registrar pagamento" size="sm">
         {paying && (
-          <PaymentForm saleId={paying.row.sale_id} customer={paying.row.sale.customer_name}
-            suggestedCents={Math.min(remainingOf(paying.row), paying.owed)} owedCents={paying.owed}
+          <PaymentForm saleId={paying.row.sale.customer_id ? undefined : paying.row.sale_id} customerId={paying.row.sale.customer_id ?? undefined}
+            customer={paying.row.sale.customer_name}
+            suggestedCents={Math.min(paying.suggested, paying.owed)} owedCents={paying.owed}
             onDone={() => { setPaying(null); load(); }} onCancel={() => setPaying(null)} />
         )}
       </Modal>

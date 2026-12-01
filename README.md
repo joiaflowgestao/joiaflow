@@ -19,6 +19,7 @@ Arquitetura detalhada: [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md)
 | Valor pago no ato (entrada), pagamentos com valor livre e saldo devedor | ✅ |
 | Comissão detalhada por venda/troca (troca conta no mês da troca) | ✅ |
 | Maletas (recebimento/entrega) e relatório da maleta | ✅ |
+| Clientes: conta do cliente, reparcelamento único, pagamento pela conta, envio no WhatsApp | ✅ |
 | Vendedores (cadastro pelo admin, senha, ativar/desativar) | ✅ |
 | Empresas (gestão de várias empresas) | ⏳ em desenvolvimento |
 
@@ -59,6 +60,7 @@ No **SQL Editor**, execute **em ordem** os arquivos de `supabase/migrations/`:
 10. `20261114000010_exchanges.sql`
 11. `20261114000011_downpayment_monthly_kits.sql`
 12. `20261114000012_payments.sql`
+13. `20261201000013_customers.sql`
 
 (Ou, com o Supabase CLI: `npx supabase link --project-ref SEU_REF && npx supabase db push`.)
 
@@ -97,7 +99,7 @@ npm run dev                  # http://localhost:5173/joiaflow/
 | `npm run dev` | Servidor de desenvolvimento |
 | `npm run build` | Typecheck + build de produção |
 | `npm test` | Testes unitários (dinheiro, parcelas, fuso horário) |
-| `./supabase/tests/run.sh` | 96 testes de segurança/parcelas num PostgreSQL local descartável |
+| `./supabase/tests/run.sh` | 110 testes de segurança/parcelas num PostgreSQL local descartável |
 
 ## Segurança — resumo
 - Sem cadastro público; usuários só pela Edge Function `admin-users`.

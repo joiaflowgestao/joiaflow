@@ -1,4 +1,5 @@
-import { ArrowLeftRight, ChevronLeft, ChevronRight, Pencil, Search, Trash2, X } from 'lucide-react';
+import { ArrowLeftRight, ChevronLeft, ChevronRight, Pencil, Search, Trash2, UserRound, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ExchangeForm, SaleExchanges } from '@/components/sales/ExchangeForm';
 import { SaleForm } from '@/components/sales/SaleForm';
@@ -221,7 +222,15 @@ export function HistoryPage() {
         {detail && (
           <div className="space-y-5">
             <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-              <Info label="Cliente" value={detail.customer_name} />
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-navy/45">Cliente</p>
+                <p className="mt-0.5 text-navy">{detail.customer_name}</p>
+                {detail.customer_id && (
+                  <Link to={`/clientes/${detail.customer_id}`} className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-royal hover:underline">
+                    <UserRound className="h-3 w-3" /> Ver conta do cliente
+                  </Link>
+                )}
+              </div>
               <Info label="Data" value={`${formatDate(detail.sold_at)} às ${formatTime(detail.sold_at)}`} />
               <Info label="Valor" value={formatCents(detail.total_cents)} />
               <Info label="Pagamento" value={detail.exchange_delta_cents ? `${detail.installments} parcela(s) · ajustado por troca` : describePayment(detail.total_cents, detail.installments, detail.down_payment_cents)} />

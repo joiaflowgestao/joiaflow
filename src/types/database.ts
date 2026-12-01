@@ -55,6 +55,7 @@ export interface Sale {
   first_due_date: string;
   upfront_paid: boolean;
   down_payment_cents: number;     // valor pago no ato (entrada)
+  customer_id: string | null;     // cliente cadastrado (conta do cliente)
   exchange_delta_cents: number;   // soma das diferenças de trocas (contam no mês da troca)
   created_by: string | null;
   updated_by: string | null;
@@ -114,6 +115,7 @@ export interface Payment {
   paid_on: string; // AAAA-MM-DD
   note: string | null;
   kind: 'payment' | 'down_payment';
+  group_id: string | null;       // pagamento feito pela conta do cliente (dividido entre vendas)
   created_by: string | null;
   created_at: string;
   user?: Pick<Profile, 'full_name'> | null;
@@ -135,6 +137,7 @@ export interface InstallmentWithSale extends Installment {
     customer_name: string;
     installments: number;
     total_cents?: number;
+    customer_id?: string | null;
     seller_id: string;
     seller: Pick<Profile, 'full_name'> | null;
   };
@@ -199,4 +202,24 @@ export interface Kit {
   created_by: string | null;
   created_at: string;
   seller?: Pick<Profile, 'full_name'> | null;
+}
+
+/** Cliente da vendedora (nome e telefone). Cada vendedora tem os seus. */
+export interface Customer {
+  id: string;
+  organization_id: string;
+  seller_id: string;
+  name: string;
+  phone: string | null;
+  created_at: string;
+  updated_at: string;
+  seller?: Pick<Profile, 'full_name'> | null;
+}
+
+/** Cliente com o resumo da conta (calculado no app). */
+export interface CustomerWithBalance extends Customer {
+  purchases: number;
+  bought_cents: number;
+  paid_cents: number;
+  owed_cents: number;
 }

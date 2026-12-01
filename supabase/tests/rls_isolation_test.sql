@@ -389,6 +389,66 @@ insert into pg_temp.results select 'Pagar o saldo todo quita a venda',
   (select bool_and(paid_at is not null) from public.installments where sale_id=(select id from pg_temp.ids_ent));
 reset role;
 
+-- 19) Clientes, reparcelamento e pagamento pela conta do cliente
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1');
+insert into public.customers (seller_id, organization_id, name, phone)
+values ('00000000-0000-0000-0000-0000000000a1', 'a0000000-0000-0000-0000-000000000000', '  João   Souza ', '(24) 99999-0000');
+insert into pg_temp.results select 'Cliente fica com a vendedora que cadastrou (e nome normalizado)',
+  (select seller_id='00000000-0000-0000-0000-0000000000b1' and organization_id='b0000000-0000-0000-0000-000000000000' and name='João Souza' from public.customers where phone='(24) 99999-0000');
+create table pg_temp.cust as select id from public.customers where name='João Souza';
+grant select on pg_temp.cust to authenticated;
+select public.save_sale(null, jsonb_build_object('customer_name','x','customer_id',(select id from pg_temp.cust),'sold_at',now() - interval '40 days','installments',3,'first_due_date',(now() - interval '30 days')::date,
+  'items', jsonb_build_array(jsonb_build_object('category_id',(select id from public.categories where slug='anel'),'quantity',1,'unit_price_cents',30000))));
+select public.register_payment((select id from public.sales where customer_id=(select id from pg_temp.cust)), 10000);
+select public.save_sale(null, jsonb_build_object('customer_name','x','customer_id',(select id from pg_temp.cust),'sold_at',now(),'installments',2,'first_due_date',current_date + 30,
+  'items', jsonb_build_array(jsonb_build_object('category_id',(select id from public.categories where slug='brinco'),'quantity',2,'unit_price_cents',10000))));
+insert into pg_temp.results select 'Venda pega o nome do cadastro do cliente',
+  (select bool_and(customer_name='João Souza') and count(*)=2 from public.sales where customer_id=(select id from pg_temp.cust));
+select public.reschedule_customer((select id from pg_temp.cust), 4, current_date + 10);
+insert into pg_temp.results select 'Reparcelar: saldo das 2 vendas (400,00) vira 4x de 100,00 por mês',
+  (select array_agg(t order by d) = array[10000,10000,10000,10000]::bigint[]
+     from (select i.due_date d, sum(i.amount_cents - i.paid_cents)::bigint t from public.installments i join public.sales s on s.id=i.sale_id
+           where s.customer_id=(select id from pg_temp.cust) and i.paid_at is null group by i.due_date) z);
+insert into pg_temp.results select 'Reparcelar não muda o valor das vendas (comissão por venda intacta)',
+  (select array_agg(total_cents order by sold_at) = array[30000,20000]::bigint[] from public.sales where customer_id=(select id from pg_temp.cust));
+insert into pg_temp.results select 'Reparcelar mantém o pagamento já feito',
+  (select sum(amount_cents)=10000 from public.payments p join public.sales s on s.id=p.sale_id where s.customer_id=(select id from pg_temp.cust));
+create table pg_temp.cpay as select public.register_customer_payment((select id from pg_temp.cust), 15000, null, 'Pix') as r;
+insert into pg_temp.results select 'Pagamento do cliente abate em ordem: 1º mês quitado e 50,00 do 2º',
+  (select array_agg(t order by d) = array[0,5000,10000,10000]::bigint[]
+     from (select i.due_date d, sum(i.amount_cents - i.paid_cents)::bigint t from public.installments i join public.sales s on s.id=i.sale_id
+           where s.customer_id=(select id from pg_temp.cust) and i.due_date >= current_date + 10 group by i.due_date) z);
+reset role;
+select pg_temp.expect_error('Pagamento do cliente acima do saldo é rejeitado', '00000000-0000-0000-0000-0000000000b1',
+  $$select public.register_customer_payment((select id from pg_temp.cust), 25001)$$);
+select pg_temp.expect_error('A1 não reparcela cliente de B1', '00000000-0000-0000-0000-0000000000a1',
+  $$select public.reschedule_customer((select id from pg_temp.cust), 2, current_date)$$);
+select pg_temp.expect_error('A1 não usa cliente de B1 numa venda', '00000000-0000-0000-0000-0000000000a1',
+  $$select public.save_sale(null, jsonb_build_object('customer_name','x','customer_id',(select id from pg_temp.cust),'sold_at',now(),'installments',1,'first_due_date',current_date,
+    'items', jsonb_build_array(jsonb_build_object('category_id',(select id from public.categories where slug='anel'),'quantity',1,'unit_price_cents',100))))$$);
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+insert into pg_temp.results select 'A1 não vê clientes de B1', (select count(*)=0 from public.customers);
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1');
+select public.delete_payment((select id from public.payments where group_id = (select (r->>'group_id')::uuid from pg_temp.cpay) limit 1));
+insert into pg_temp.results select 'Excluir pagamento do cliente desfaz todas as partes',
+  (select count(*)=0 from public.payments where group_id = (select (r->>'group_id')::uuid from pg_temp.cpay));
+-- vincular vendas antigas (opcional): só as da própria vendedora
+select public.link_sales_to_customer((select id from pg_temp.cust),
+  array[(select id from public.sales where customer_name='Quitado B1'), (select id from public.sales where customer_name='Maria Silva')]);
+reset role;
+insert into pg_temp.results select 'Vincular vendas antigas liga só vendas da própria vendedora',
+  (select count(*)=1 from public.sales where customer_id=(select id from pg_temp.cust) and customer_name='João Souza' and sold_at > now() - interval '1 hour' and total_cents=3000)
+  and (select customer_id is null from public.sales where customer_name='Maria Silva');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1');
+update public.customers set name='João P. Souza' where id=(select id from pg_temp.cust);
+insert into pg_temp.results select 'Renomear cliente atualiza o nome nas vendas',
+  (select bool_and(customer_name='João P. Souza') from public.sales where customer_id=(select id from pg_temp.cust));
+delete from public.customers where id=(select id from pg_temp.cust);
+insert into pg_temp.results select 'Excluir cliente mantém as vendas (só desliga)',
+  (select count(*)=3 from public.sales where customer_name='João P. Souza' and customer_id is null and deleted_at is null);
+reset role;
+
 insert into pg_temp.results select 'Auditoria registrou soft_delete', exists(select 1 from public.audit_logs where action='soft_delete');
 
 select (case when ok then 'PASS' else 'FAIL' end) || '  ' || name from pg_temp.results;

@@ -1,4 +1,4 @@
-import { CalendarDays, Clock, Minus, Plus, Trash2, User } from 'lucide-react';
+import { CalendarDays, Clock, Minus, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/Button';
@@ -11,7 +11,9 @@ import { cn } from '@/lib/cn';
 import { addMonthsISO, dueSchedule, formatDateOnly, fromLocalInputs, toLocalInputs } from '@/lib/datetime';
 import { describePayment, formatCents, maskCentsInput, splitInstallments } from '@/lib/money';
 import { friendlyError, supabase } from '@/lib/supabase';
-import type { Sale, SaleItem } from '@/types/database';
+import type { CustomerWithBalance, Sale, SaleItem } from '@/types/database';
+import { normalizeName } from '@/lib/customers';
+import { CustomerPicker, type PickedCustomer } from './CustomerPicker';
 
 const MAX_CENTS = 100_000_000; // R$ 1.000.000,00
 
@@ -19,8 +21,10 @@ interface ItemRow { key: number; category_id: string; quantity: number; unit_cen
 let rowSeq = 0;
 const INSTALLMENT_OPTIONS = Array.from({ length: 12 }, (_, i) => i + 1);
 
-export function SaleForm({ initial, onSaved, onCancel, submitLabel = 'Registrar venda' }: {
+export function SaleForm({ initial, defaultCustomerId, onSaved, onCancel, submitLabel = 'Registrar venda' }: {
   initial?: Sale;
+  /** Venda iniciada a partir da tela do cliente */
+  defaultCustomerId?: string;
   onSaved: (sale: Sale) => void;
   onCancel?: () => void;
   submitLabel?: string;
@@ -32,7 +36,10 @@ export function SaleForm({ initial, onSaved, onCancel, submitLabel = 'Registrar 
   const start = initial ? toLocalInputs(new Date(initial.sold_at)) : toLocalInputs();
   const [date, setDate] = useState(start.date);
   const [time, setTime] = useState(start.time);
-  const [customer, setCustomer] = useState(initial?.customer_name ?? '');
+  const [customer, setCustomer] = useState<PickedCustomer>({
+    id: initial?.customer_id ?? defaultCustomerId ?? null, name: initial?.customer_name ?? '', phone: '', isNew: false,
+  });
+  const [customers, setCustomers] = useState<CustomerWithBalance[]>([]);
   const [items, setItems] = useState<ItemRow[]>([]);
   const [itemsLoading, setItemsLoading] = useState(Boolean(initial));
   const [focusKey, setFocusKey] = useState<number | null>(null);
@@ -91,7 +98,7 @@ export function SaleForm({ initial, onSaved, onCancel, submitLabel = 'Registrar 
 
   function validate() {
     const e: Record<string, string> = {};
-    const name = customer.trim().replace(/\s+/g, ' ');
+    const name = customer.id ? 'ok' : customer.name.trim().replace(/\s+/g, ' ');
     if (name.length < 2) e.customer = 'Informe o nome do cliente.';
     else if (name.length > 120) e.customer = 'Nome muito longo.';
     if (items.length === 0) e.items = 'Adicione pelo menos um item tocando na categoria.';
@@ -117,8 +124,22 @@ export function SaleForm({ initial, onSaved, onCancel, submitLabel = 'Registrar 
     const seller = isAdmin ? sellers.find((s) => s.id === sellerId) : profile;
     if (!seller?.organization_id) return setFormError('O vendedor escolhido não está vinculado a uma empresa.');
 
+    setSaving(true);
+    // Cliente: escolhido da lista, com o mesmo nome, ou cadastrado agora
+    let customerId = customer.id;
+    if (!customerId && (!initial || customer.isNew)) {
+      const same = customers.find((c) => normalizeName(c.name) === normalizeName(customer.name));
+      if (same) customerId = same.id;
+      else {
+        const { data: created, error: cErr } = await supabase.from('customers')
+          .insert({ name: customer.name.trim(), phone: customer.phone || null, seller_id: seller.id }).select('id').single();
+        if (cErr) { setSaving(false); return setFormError(friendlyError(cErr)); }
+        customerId = (created as { id: string }).id;
+        setCustomer((c) => ({ ...c, id: customerId, isNew: false }));
+      }
+    }
     const payload = {
-      customer_name: customer.trim().replace(/\s+/g, ' '),
+      customer_name: customer.name.trim().replace(/\s+/g, ' ') || 'Cliente',
       sold_at: fromLocalInputs(date, time),
       first_due_date: fullyPaid ? date : firstDue,
       installments: fullyPaid ? 1 : installments,
@@ -127,9 +148,9 @@ export function SaleForm({ initial, onSaved, onCancel, submitLabel = 'Registrar 
       upfront_paid: down === 0 && Boolean(initial?.upfront_paid),
       seller_id: seller.id,
       organization_id: seller.organization_id,
+      customer_id: customerId ?? '',
       items: items.map((i) => ({ category_id: i.category_id, quantity: i.quantity, unit_price_cents: i.unit_cents })),
     };
-    setSaving(true);
     // Venda + itens gravados juntos numa única transação no banco
     const { data, error } = await supabase.rpc('save_sale', { p_sale_id: initial?.id ?? null, p_data: payload });
     setSaving(false);
@@ -148,15 +169,15 @@ export function SaleForm({ initial, onSaved, onCancel, submitLabel = 'Registrar 
       {(formError || categories.error) && <Alert kind="error">{formError ?? categories.error}</Alert>}
 
       {isAdmin && (
-        <Select label="Vendedor" value={sellerId} onChange={(e) => setSellerId(e.target.value)} error={errors.seller}
+        <Select label="Vendedor" value={sellerId} onChange={(e) => { setSellerId(e.target.value); if (customer.id) setCustomer({ id: null, name: customer.name, phone: '', isNew: false }); }} error={errors.seller}
           hint={sellers.length === 0 ? 'Cadastre um vendedor em "Vendedores" antes de lançar vendas.' : undefined}>
           <option value="">Selecione…</option>
           {sellers.map((s) => <option key={s.id} value={s.id}>{s.full_name}{s.active ? '' : ' (inativo)'}</option>)}
         </Select>
       )}
 
-      <Input label="Cliente" value={customer} onChange={(e) => setCustomer(e.target.value)} error={errors.customer}
-        leading={<User className="h-4 w-4" />} placeholder="Nome do cliente" autoComplete="off" maxLength={120} autoFocus={!initial} />
+      <CustomerPicker sellerId={isAdmin ? sellerId : profile?.id ?? ''} value={customer} onChange={setCustomer}
+        error={errors.customer} autoFocus={!initial && !defaultCustomerId} onCustomers={setCustomers} />
 
       <div>
         <span className="field-label">{items.length ? 'Adicionar mais itens' : 'Itens da venda'}</span>
