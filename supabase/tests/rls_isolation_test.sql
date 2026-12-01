@@ -449,6 +449,27 @@ insert into pg_temp.results select 'Excluir cliente mantém as vendas (só desli
   (select count(*)=3 from public.sales where customer_name='João P. Souza' and customer_id is null and deleted_at is null);
 reset role;
 
+-- 20) Ligar venda com nome diferente e desligar
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1');
+insert into public.customers (name, phone) values ('Jannaina Unimed', '(24) 99819-2024');
+create table pg_temp.jan as select id from public.customers where name='Jannaina Unimed';
+grant select on pg_temp.jan to authenticated;
+select public.save_sale(null, jsonb_build_object('customer_name','Jana da Unimed','sold_at',now(),'installments',1,'first_due_date',current_date,
+  'items', jsonb_build_array(jsonb_build_object('category_id',(select id from public.categories where slug='anel'),'quantity',1,'unit_price_cents',7000))));
+select public.link_sales_to_customer((select id from pg_temp.jan), array[(select id from public.sales where customer_name='Jana da Unimed')]);
+insert into pg_temp.results select 'Venda com nome diferente é ligada ao cliente (e passa a usar o nome do cadastro)',
+  (select count(*)=1 from public.sales where customer_id=(select id from pg_temp.jan) and customer_name='Jannaina Unimed');
+reset role;
+create table pg_temp.jsale as select id from public.sales where customer_id=(select id from pg_temp.jan);
+grant select on pg_temp.jsale to authenticated;
+select pg_temp.expect_error('A1 não desliga venda de cliente de B1', '00000000-0000-0000-0000-0000000000a1',
+  $$select public.unlink_sale_customer((select id from pg_temp.jsale))$$);
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1');
+select public.unlink_sale_customer((select id from pg_temp.jsale));
+insert into pg_temp.results select 'Desligar venda tira da conta do cliente sem mudar a venda',
+  (select customer_id is null and total_cents=7000 from public.sales where id=(select id from pg_temp.jsale));
+reset role;
+
 insert into pg_temp.results select 'Auditoria registrou soft_delete', exists(select 1 from public.audit_logs where action='soft_delete');
 
 select (case when ok then 'PASS' else 'FAIL' end) || '  ' || name from pg_temp.results;

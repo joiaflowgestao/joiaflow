@@ -1,4 +1,4 @@
-import { ArrowLeft, CalendarRange, Copy, HandCoins, MessageCircle, Pencil, Phone, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, CalendarRange, Copy, HandCoins, Link2, MessageCircle, Pencil, Phone, Plus, Trash2, Unlink } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { PaymentForm, StatusBadge, dueStatus } from '@/components/sales/installments';
@@ -19,6 +19,7 @@ import { itemsLabel, SALES_SELECT } from '@/lib/salesQuery';
 import { friendlyError, supabase } from '@/lib/supabase';
 import type { CustomerWithBalance, Installment, Payment, SaleWithRelations } from '@/types/database';
 import { CustomerForm } from './CustomerForm';
+import { LinkSalesToCustomer } from './LinkSalesToCustomer';
 
 /** Reparcelar o saldo de todas as vendas do cliente. */
 function RescheduleForm({ customer, owed, onDone, onCancel }: { customer: CustomerWithBalance; owed: number; onDone: () => void; onCancel: () => void }) {
@@ -88,7 +89,8 @@ export function CustomerDetailPage() {
   const [sales, setSales] = useState<SaleWithRelations[]>([]);
   const [inst, setInst] = useState<Installment[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
-  const [modal, setModal] = useState<'pay' | 'reschedule' | 'edit' | 'whatsapp' | null>(params.get('reparcelar') ? 'reschedule' : null);
+  const [unlinking, setUnlinking] = useState<SaleWithRelations | null>(null);
+  const [modal, setModal] = useState<'pay' | 'reschedule' | 'edit' | 'whatsapp' | 'link' | null>(params.get('reparcelar') ? 'reschedule' : null);
   const [removing, setRemoving] = useState<Payment | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -232,9 +234,19 @@ export function CustomerDetailPage() {
         </Card>
 
         <Card className="min-w-0">
-          <CardHeader title="Compras" action={<Link to={`/nova-venda?cliente=${customer.id}`}><Button size="sm" variant="outline"><Plus className="h-3.5 w-3.5" /> Nova venda</Button></Link>} />
+          <CardHeader title="Compras" action={
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button size="sm" variant="outline" onClick={() => setModal('link')}><Link2 className="h-3.5 w-3.5" /> Ligar vendas</Button>
+              <Link to={`/nova-venda?cliente=${customer.id}`}><Button size="sm" variant="outline"><Plus className="h-3.5 w-3.5" /> Nova venda</Button></Link>
+            </div>
+          } />
           <CardBody>
-            {sales.length === 0 ? <p className="py-6 text-center text-sm text-navy/50">Nenhuma compra ligada a este cliente.</p> : (
+            {sales.length === 0 ? (
+              <div className="py-6 text-center text-sm text-navy/50">
+                Nenhuma compra ligada a este cliente.
+                <button className="mt-1 block w-full font-medium text-royal hover:underline" onClick={() => setModal('link')}>Ligar vendas que já existem</button>
+              </div>
+            ) : (
               <ul className="divide-y divide-navy/[0.06] rounded-xl border border-navy/[0.08]">
                 {sales.map((s) => {
                   const paid = payments.filter((p) => p.sale_id === s.id).reduce((a, p) => a + p.amount_cents, 0);
@@ -246,6 +258,7 @@ export function CustomerDetailPage() {
                         <p className="text-xs text-navy/50">{formatDate(s.sold_at)} · pago {formatCents(paid)}</p>
                       </div>
                       <span className="metric text-sm text-navy">{formatCents(s.total_cents)}</span>
+                      <button className="rounded-lg p-1.5 text-navy/35 hover:bg-red-50 hover:text-red-700" title="Desligar desta conta" onClick={() => setUnlinking(s)}><Unlink className="h-4 w-4" /></button>
                     </li>
                   );
                 })}
@@ -307,6 +320,20 @@ export function CustomerDetailPage() {
           </div>
         )}
       </Modal>
+      <Modal open={modal === 'link'} onClose={closeModal} title={`Ligar vendas a ${customer.name}`} size="lg">
+        {modal === 'link' && <LinkSalesToCustomer customer={customer} onDone={done} onCancel={closeModal} />}
+      </Modal>
+      <ConfirmDialog open={!!unlinking} title="Desligar venda" loading={busy} confirmLabel="Desligar"
+        message={unlinking && <>Tirar a venda de <strong>{formatDate(unlinking.sold_at)}</strong> ({formatCents(unlinking.total_cents)}) da conta de {customer.name}? A venda continua no histórico, igual.</>}
+        onConfirm={async () => {
+          setBusy(true);
+          const { error } = await supabase.rpc('unlink_sale_customer', { p_sale_id: unlinking!.id });
+          setBusy(false);
+          if (error) return toast.error(friendlyError(error));
+          toast.success('Venda desligada da conta do cliente.');
+          setUnlinking(null); load();
+        }}
+        onCancel={() => setUnlinking(null)} />
       <ConfirmDialog open={!!removing} title="Excluir pagamento" danger loading={busy} confirmLabel="Excluir"
         message={removing && <>Excluir o pagamento de <strong>{formatCents((removing as Payment & { total?: number }).total ?? removing.amount_cents)}</strong> de {formatDateOnly(removing.paid_on)}? O valor volta a ficar em aberto.</>}
         onConfirm={removePayment} onCancel={() => setRemoving(null)} />
