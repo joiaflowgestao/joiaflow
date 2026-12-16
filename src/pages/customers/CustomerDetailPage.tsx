@@ -15,7 +15,7 @@ import { cn } from '@/lib/cn';
 import { buildWhatsappMessage, fetchCustomer, whatsappLink, whatsappNumber, type PlanLine } from '@/lib/customers';
 import { addMonthsISO, dueSchedule, formatDate, formatDateOnly, todayISO } from '@/lib/datetime';
 import { formatCents, splitInstallments } from '@/lib/money';
-import { itemsLabel, SALES_SELECT } from '@/lib/salesQuery';
+import { itemsLabel, saleItems, SALES_SELECT } from '@/lib/salesQuery';
 import { friendlyError, supabase } from '@/lib/supabase';
 import type { CustomerWithBalance, Installment, Payment, SaleWithRelations } from '@/types/database';
 import { CustomerForm } from './CustomerForm';
@@ -152,8 +152,21 @@ export function CustomerDetailPage() {
 
   const openLines = lines.filter((l) => l.status !== 'paid');
   const sellerName = customer.seller_id === profile?.id ? profile?.full_name : customer.seller?.full_name ?? profile?.full_name;
+  // Compras detalhadas para a mensagem: as que ainda têm saldo (se tudo pago, todas)
+  const detailed = sales.map((x) => {
+    const paidSale = payments.filter((p) => p.sale_id === x.id).reduce((a, p) => a + p.amount_cents, 0);
+    return {
+      sold_at: x.sold_at, total_cents: x.total_cents, paid_cents: paidSale,
+      items: saleItems(x).map((it) => ({ name: it.category?.name ?? 'Item', quantity: it.quantity, unit_price_cents: it.unit_price_cents })),
+    };
+  }).sort((a, b) => a.sold_at.localeCompare(b.sold_at));
+  const owing = detailed.filter((d) => d.total_cents - d.paid_cents > 0);
+  const listed = owing.length ? owing : detailed;
   const message = buildWhatsappMessage({
-    customer: customer.name, seller: sellerName, bought: customer.bought_cents, paid: customer.paid_cents, owed: customer.owed_cents, lines,
+    customer: customer.name, seller: sellerName,
+    bought: listed.reduce((a, d) => a + d.total_cents, 0),
+    paid: listed.reduce((a, d) => a + Math.min(d.paid_cents, d.total_cents), 0),
+    owed: customer.owed_cents, lines, purchases: listed,
     intro: profile?.whatsapp_intro, outro: profile?.whatsapp_outro,
   });
 

@@ -46,3 +46,28 @@ describe('mensagem personalizada', () => {
     expect(fillTemplate('{NOME} e {Vendedora}', 'João Souza', 'Ana')).toBe('João e Ana');
   });
 });
+
+describe('mensagem com a venda detalhada', () => {
+  it('lista os itens de cada compra, depois os totais e o parcelamento', () => {
+    const msg = buildWhatsappMessage({
+      customer: 'Ana Costa', seller: 'Bia', bought: 24900, paid: 0, owed: 24900,
+      lines: [{ due_date: '2027-01-10', amount_cents: 12450, paid_cents: 0 }, { due_date: '2027-02-10', amount_cents: 12450, paid_cents: 0 }],
+      purchases: [
+        { sold_at: '2026-10-10T15:00:00Z', total_cents: 15900, paid_cents: 0, items: [
+          { name: 'Anel', quantity: 1, unit_price_cents: 5900 }, { name: 'Cordão', quantity: 1, unit_price_cents: 10000 }] },
+        { sold_at: '2026-11-20T15:00:00Z', total_cents: 9000, paid_cents: 0, items: [{ name: 'Brinco', quantity: 2, unit_price_cents: 4500 }] },
+      ],
+    });
+    expect(msg).toContain('*Suas compras:*');
+    expect(msg).toContain('Compra 1 · 10/10/2026\n• 1x Anel — R$ 59,00\n• 1x Cordão — R$ 100,00\nValor da compra: R$ 159,00');
+    expect(msg).toContain('• 2x Brinco — R$ 90,00 (R$ 45,00 cada)');
+    expect(msg.indexOf('Valor da compra: R$ 90,00')).toBeLessThan(msg.indexOf('Total das compras: R$ 249,00'));
+    expect(msg.indexOf('Total das compras')).toBeLessThan(msg.indexOf('*Parcelamento (2x):*'));
+  });
+  it('uma compra só: sem numeração', () => {
+    const msg = buildWhatsappMessage({ customer: 'Ana', bought: 5900, paid: 0, owed: 5900, lines: [],
+      purchases: [{ sold_at: '2026-10-10T15:00:00Z', total_cents: 5900, paid_cents: 0, items: [{ name: 'Anel', quantity: 1, unit_price_cents: 5900 }] }] });
+    expect(msg).toContain('*Sua compra:*\n10/10/2026\n• 1x Anel — R$ 59,00');
+    expect(msg).not.toContain('Compra 1');
+  });
+});

@@ -57,14 +57,47 @@ export function fillTemplate(text: string, customer: string, seller?: string): s
   return text.replace(/\{nome\}/gi, first).replace(/\{vendedora\}/gi, seller ?? '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/** Parte calculada pelo sistema: valores e parcelamento. */
-export function buildPlanBlock(opts: { bought: number; paid: number; owed: number; lines: PlanLine[] }): string {
+/** Uma compra do cliente com os itens (para a mensagem detalhada). */
+export interface PurchaseDetail {
+  sold_at: string;          // ISO
+  total_cents: number;
+  paid_cents: number;
+  items: { name: string; quantity: number; unit_price_cents: number }[];
+}
+
+/** Linhas de uma compra: data e cada item com seu valor. */
+function purchaseLines(p: PurchaseDetail, numbered: boolean, index: number): string[] {
+  const date = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo' }).format(new Date(p.sold_at));
+  const out = [`${numbered ? `Compra ${index + 1} · ` : ''}${date}`];
+  for (const it of p.items) {
+    const line = it.quantity * it.unit_price_cents;
+    out.push(`• ${it.quantity}x ${it.name} — ${formatCents(line)}${it.quantity > 1 ? ` (${formatCents(it.unit_price_cents)} cada)` : ''}`);
+  }
+  if (p.items.length > 1 || numbered) out.push(`Valor da compra: ${formatCents(p.total_cents)}`);
+  return out;
+}
+
+/**
+ * Parte calculada pelo sistema: compras detalhadas (item a item), valores e
+ * parcelamento. Quando há compras, os totais são os das compras listadas.
+ */
+export function buildPlanBlock(opts: { bought: number; paid: number; owed: number; lines: PlanLine[]; purchases?: PurchaseDetail[] }): string {
   const open = opts.lines.filter((l) => l.amount_cents - l.paid_cents > 0);
-  const parts = [
+  const parts: string[] = [];
+  const purchases = opts.purchases ?? [];
+  if (purchases.length) {
+    parts.push(purchases.length > 1 ? '*Suas compras:*' : '*Sua compra:*');
+    purchases.forEach((p, i) => {
+      if (i > 0) parts.push('');
+      parts.push(...purchaseLines(p, purchases.length > 1, i));
+    });
+    parts.push('');
+  }
+  parts.push(
     `Total das compras: ${formatCents(opts.bought)}`,
     `Já pago: ${formatCents(opts.paid)}`,
     `*Saldo: ${formatCents(opts.owed)}*`,
-  ];
+  );
   if (open.length) {
     parts.push('', `*Parcelamento (${open.length}x):*`);
     open.forEach((l, i) => {
@@ -81,6 +114,7 @@ export function buildPlanBlock(opts: { bought: number; paid: number; owed: numbe
  */
 export function buildWhatsappMessage(opts: {
   customer: string; seller?: string; bought: number; paid: number; owed: number; lines: PlanLine[];
+  purchases?: PurchaseDetail[];
   intro?: string | null; outro?: string | null;
 }): string {
   const intro = fillTemplate(opts.intro?.trim() ? opts.intro : DEFAULT_WHATSAPP_INTRO, opts.customer, opts.seller);

@@ -23,6 +23,8 @@ export function WhatsappTemplateCard() {
   const first = addMonthsISO(todayISO(), 1);
   const preview = buildWhatsappMessage({
     customer: 'Maria Silva', seller: profile.full_name, bought: 45000, paid: 15000, owed: 30000, intro, outro,
+    purchases: [{ sold_at: new Date().toISOString(), total_cents: 45000, paid_cents: 15000, items: [
+      { name: 'Anel', quantity: 1, unit_price_cents: 5900 }, { name: 'Cordão', quantity: 1, unit_price_cents: 10000 }, { name: 'Brinco', quantity: 2, unit_price_cents: 14550 }] }],
     lines: [0, 1, 2].map((i) => ({ due_date: addMonthsISO(first, i), amount_cents: 10000, paid_cents: 0 })),
   });
 
@@ -61,7 +63,7 @@ export function WhatsappTemplateCard() {
               </div>
             </div>
             <div className="rounded-lg border border-dashed border-navy/15 bg-ivory px-3 py-2 text-xs text-navy/55">
-              Aqui entram, automaticamente: total das compras, já pago, saldo e as parcelas com data e valor.
+              Aqui entram, automaticamente: as compras com cada item e seu valor, o total, o já pago, o saldo e as parcelas com data e valor.
             </div>
             <div>
               <label htmlFor="wa-outro" className="field-label">Texto de encerramento (opcional)</label>
